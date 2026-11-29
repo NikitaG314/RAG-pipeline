@@ -1,6 +1,6 @@
 # RAG Assistant
 
-![CI](https://github.com/Nikita28007/RAG-pipeline/actions/workflows/ci.yml/badge.svg)
+![CI](https://github.com/NikitaG314/RAG-pipeline/actions/workflows/ci.yml/badge.svg)
 
 Retrieval-Augmented Generation (RAG) pipeline for question answering over a company knowledge base. The data is a sample dataset about a fictional company, Insurellm, and is not real company data.
 
