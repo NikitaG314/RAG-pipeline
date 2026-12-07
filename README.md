@@ -115,7 +115,6 @@ OPENAI_API_KEY=your_openai_key
 # Optional additional LLM providers:
 # GROQ_API_KEY=your_groq_key
 # OPENROUTER_API_KEY=your_openrouter_key
-# KLIO_API_KEY=your_klio_key
 ```
 
 | Setting | Where | Default | Purpose |
