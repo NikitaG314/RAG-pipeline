@@ -13,13 +13,14 @@ from rag.observability import (
     Trace,
     get_active_trace,
     record_span_usage,
+    resolve_completion_kwargs,
     set_span_attribute,
     start_trace,
     trace_span,
 )
 load_dotenv(override=True)
 
-MODEL = "openai/gpt-5.4-mini"
+MODEL = os.getenv("MODEL", "openai/gpt-5.4-mini")
 DB_NAME = str(Path(__file__).parent.parent / "preprocessed_db")
 KNOWLEDGE_BASE_PATH = Path(__file__).parent.parent / "knowledge-base"
 SUMMARIES_PATH = Path(__file__).parent.parent / "summaries"
@@ -88,7 +89,8 @@ def apply_order(chunks, order):
     return ranked
 
 @retry_llm
-def rerank(question, chunks):
+def rerank(question, chunks, model: str | None = None):
+    active_model = model or MODEL
     system_prompt = """
 You are a document re-ranker.
 You are provided with a question and a list of relevant chunks of text from a query of a knowledge base.
@@ -105,9 +107,9 @@ Reply only with the list of ranked chunk ids, nothing else. Include all the chun
         {"role": "system", "content": system_prompt},
         {"role": "user", "content": user_prompt},
     ]
-    with trace_span("rag.rerank", model=MODEL, input_count=len(chunks)):
-        response = completion(model=MODEL, messages=messages, response_format=RankOrder)
-        record_span_usage(response, model=MODEL)
+    with trace_span("rag.rerank", model=active_model, input_count=len(chunks)):
+        response = completion(**resolve_completion_kwargs(active_model), messages=messages, response_format=RankOrder)
+        record_span_usage(response, model=active_model)
         reply = response.choices[0].message.content
         order = RankOrder.model_validate_json(reply).order
         ranked = apply_order(chunks, order)
@@ -134,8 +136,9 @@ def make_rag_messages(question, history, chunks):
 
 
 @retry_llm
-def rewrite_query(question, history=None):
+def rewrite_query(question, history=None, model: str | None = None):
     """Rewrite the user's question to be a more specific question that is more likely to surface relevant content in the Knowledge Base."""
+    active_model = model or MODEL
     if history is None:
         history = []
 
@@ -160,9 +163,9 @@ user: What role covers? -> Query: What role FooBar covers?
 
 IMPORTANT: Respond ONLY with the precise knowledgebase query, nothing else.
 """
-    with trace_span("rag.rewrite_query", model=MODEL):
-        response = completion(model=MODEL, messages=[{"role": "system", "content": message}])
-        record_span_usage(response, model=MODEL)
+    with trace_span("rag.rewrite_query", model=active_model):
+        response = completion(**resolve_completion_kwargs(active_model), messages=[{"role": "system", "content": message}])
+        record_span_usage(response, model=active_model)
         rewritten = response.choices[0].message.content
         set_span_attribute("rewritten_query", rewritten)
         return rewritten
@@ -177,9 +180,22 @@ def merge_chunks(chunks, reranked):
     return merged
 
 
+def _create_embedding(text: str):
+    """Create embedding via OpenAI, falling back to OpenRouter when OpenRouter key is configured."""
+    try:
+        return openai.embeddings.create(model=embedding_model, input=[text])
+    except Exception:
+        or_key = os.getenv("OPENROUTER_API_KEY", "").strip()
+        if not or_key:
+            raise
+        or_client = OpenAI(base_url="https://openrouter.ai/api/v1", api_key=or_key)
+        or_model = embedding_model if "/" in embedding_model else f"openai/{embedding_model}"
+        return or_client.embeddings.create(model=or_model, input=[text])
+
+
 def fetch_context_unranked(question):
     with trace_span("rag.vector_search", model=embedding_model, k=RETRIEVAL_K):
-        emb_response = openai.embeddings.create(model=embedding_model, input=[question])
+        emb_response = _create_embedding(question)
         record_span_usage(emb_response, model=embedding_model)
         query = emb_response.data[0].embedding
         results = collection.query(query_embeddings=[query], n_results=RETRIEVAL_K)
@@ -212,9 +228,9 @@ def fetch_context_keyword(question):
         return chunks
 
 
-def fetch_context(original_question, history=None):
+def fetch_context(original_question, history=None, model: str | None = None):
     with trace_span("rag.fetch_context", hybrid=HYBRID, retrieval_k=RETRIEVAL_K, final_k=FINAL_K):
-        rewritten_question = rewrite_query(original_question, history)
+        rewritten_question = rewrite_query(original_question, history) if model is None else rewrite_query(original_question, history, model=model)
         set_span_attribute("rewritten_query", rewritten_question)
         queries = [original_question, rewritten_question]
         if HYBRID:
@@ -226,7 +242,7 @@ def fetch_context(original_question, history=None):
         set_span_attribute("candidate_count", len(chunks))
         rerank_fallback = False
         try:
-            chunks = rerank(original_question, chunks)
+            chunks = rerank(original_question, chunks) if model is None else rerank(original_question, chunks, model=model)
         except Exception:
             rerank_fallback = True
             trace = get_active_trace()
@@ -244,21 +260,29 @@ def fetch_context(original_question, history=None):
         return final_chunks
 
 
-def answer_question_with_trace(question: str, history: list[dict] | None = None) -> tuple[str, list, Trace]:
+@retry_llm
+def _generate_completion(model: str, messages: list[dict]):
+    return completion(**resolve_completion_kwargs(model), messages=messages)
+
+
+def answer_question_with_trace(
+    question: str, history: list[dict] | None = None, model: str | None = None
+) -> tuple[str, list, Trace]:
     """Answer a question using RAG and return (answer, retrieved_chunks, trace)."""
     history = history or []
+    active_model = model or MODEL
     with start_trace(
         "rag.answer",
         question=question,
-        model=MODEL,
+        model=active_model,
         hybrid=HYBRID,
         history_len=len(history),
     ) as trace:
-        chunks = fetch_context(question, history)
+        chunks = fetch_context(question, history) if model is None else fetch_context(question, history, model=model)
         messages = make_rag_messages(question, history, chunks)
-        with trace_span("rag.generate", model=MODEL, context_chunks=len(chunks)):
-            response = completion(model=MODEL, messages=messages)
-            record_span_usage(response, model=MODEL)
+        with trace_span("rag.generate", model=active_model, context_chunks=len(chunks)):
+            response = _generate_completion(active_model, messages)
+            record_span_usage(response, model=active_model)
             answer_text = response.choices[0].message.content
         return answer_text, chunks, trace
 

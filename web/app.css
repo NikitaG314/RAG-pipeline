@@ -71,7 +71,8 @@ main { flex: 1; min-width: 0; overflow: hidden; }
 .msg.error { border-color: var(--bad); color: var(--bad); cursor: default; }
 .typing span { display: inline-block; width: 6px; height: 6px; margin: 0 2px; border-radius: 50%; background: var(--muted); animation: blink 1s infinite; }
 .typing span:nth-child(2) { animation-delay: .15s; } .typing span:nth-child(3) { animation-delay: .3s; }
-.composer { display: flex; gap: 8px; padding: 14px max(24px, calc((100% - 760px) / 2)) 22px; }
+.composer { display: flex; gap: 8px; padding: 14px max(24px, calc((100% - 760px) / 2)) 22px; align-items: flex-end; }
+.composer select { max-width: 210px; font-size: 12.5px; padding: 10px 8px; border-radius: 12px; }
 .composer textarea { flex: 1; resize: none; max-height: 160px; padding: 11px 14px; border-radius: 12px; }
 
 .inspector { width: 380px; flex-shrink: 0; border-left: 1px solid var(--border); background: var(--panel); display: flex; flex-direction: column; min-height: 0; }

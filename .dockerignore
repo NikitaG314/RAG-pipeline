@@ -1,0 +1,14 @@
+.venv/
+.git/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+preprocessed_db/
+vector_db/
+eval_runs/
+logs/
+.env
+docs/
+tests/
+implementation/

@@ -1,0 +1,35 @@
+services:
+  rag-app:
+    build: .
+    ports:
+      - "8000:8000"
+    env_file:
+      - .env
+    environment:
+      HOST: "0.0.0.0"
+      PORT: "8000"
+      RAG_TRACE_FILE: "/app/logs/traces.jsonl"
+    volumes:
+      - rag_chroma_db:/app/preprocessed_db
+      - rag_eval_runs:/app/eval_runs
+      - rag_logs:/app/logs
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "uv",
+          "run",
+          "--no-sync",
+          "python",
+          "-c",
+          "import urllib.request, json, sys; d = json.loads(urllib.request.urlopen('http://127.0.0.1:8000/health').read()); sys.exit(0 if d.get('vector_store_count', 0) > 0 else 1)",
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+
+volumes:
+  rag_chroma_db:
+  rag_eval_runs:
+  rag_logs:

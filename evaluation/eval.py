@@ -5,13 +5,18 @@ from litellm import completion
 from dotenv import load_dotenv
 
 from evaluation.test import TestQuestion
-from rag.answer import answer_question, fetch_context
-from rag.observability import record_span_usage, set_span_attribute, trace_span
+from rag.answer import answer_question, answer_question_with_trace, fetch_context
+from rag.observability import (
+    record_span_usage,
+    resolve_completion_kwargs,
+    set_span_attribute,
+    trace_span,
+)
 
 
 load_dotenv(override=True)
 
-MODEL = "openai/gpt-5.4-mini"
+MODEL = os.getenv("EVAL_MODEL", os.getenv("MODEL", "openai/gpt-5.4-mini"))
 
 
 class RetrievalEval(BaseModel):
@@ -146,18 +151,19 @@ def score_retrieval(test: TestQuestion, retrieved_docs: list, k: int = 10) -> Re
     )
 
 
-def evaluate_retrieval(test: TestQuestion, k: int = 10) -> RetrievalEval:
+def evaluate_retrieval(test: TestQuestion, k: int = 10, model: str | None = None) -> RetrievalEval:
     """
     Evaluate retrieval performance for a test question.
 
     Args:
         test: TestQuestion object containing question and keywords
         k: Number of top documents to retrieve (default 10)
+        model: Optional LiteLLM model override for query rewriting and reranking
 
     Returns:
         RetrievalEval object with MRR, nDCG, keyword coverage, hit rate, recall@k, and precision@k
     """
-    retrieved_docs = fetch_context(test.question)
+    retrieved_docs = fetch_context(test.question) if model is None else fetch_context(test.question, model=model)
     return score_retrieval(test, retrieved_docs, k=k)
 
 
@@ -175,19 +181,27 @@ def _format_judge_context(retrieved_docs: list, max_chars_per_doc: int = 800) ->
     return "\n\n".join(parts)
 
 
-def evaluate_answer(test: TestQuestion) -> tuple[AnswerEval, str, list]:
+def evaluate_answer(
+    test: TestQuestion, model: str | None = None, judge_model: str | None = None
+) -> tuple[AnswerEval, str, list]:
     """
     Evaluate answer quality using LLM-as-a-judge.
 
     Args:
         test: TestQuestion object containing question and reference answer
+        model: Optional LiteLLM model override for RAG generation
+        judge_model: Optional LiteLLM model override for the judge
 
     Returns:
         Tuple of (AnswerEval object, generated_answer string, retrieved_docs list)
     """
     # Get RAG response using shared answer module
-    generated_answer, retrieved_docs = answer_question(test.question)
+    if model is None:
+        generated_answer, retrieved_docs = answer_question(test.question)
+    else:
+        generated_answer, retrieved_docs, _ = answer_question_with_trace(test.question, model=model)
     context_text = _format_judge_context(retrieved_docs)
+    active_judge = judge_model or model or MODEL
 
     # LLM judge prompt
     judge_messages = [
@@ -218,14 +232,13 @@ Please evaluate the generated answer on four dimensions:
 Provide detailed feedback and scores from 1 (very poor) to 5 (ideal) for each dimension. If the answer is wrong, then the accuracy score must be 1.""",
         },
     ]
-    with trace_span("eval.judge", model=MODEL):
+    with trace_span("eval.judge", model=active_judge):
         judge_response = completion(
-            model=MODEL,
+            **resolve_completion_kwargs(active_judge),
             messages=judge_messages,
             response_format=AnswerEval,
-            api_key=os.getenv("OPENAI_API_KEY"),
         )
-        record_span_usage(judge_response, model=MODEL)
+        record_span_usage(judge_response, model=active_judge)
 
     answer_eval = AnswerEval.model_validate_json(judge_response.choices[0].message.content)
     set_span_attribute("accuracy", answer_eval.accuracy)

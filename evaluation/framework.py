@@ -61,11 +61,13 @@ class EvalConfig(BaseModel):
         eval_k: int = 10,
         categories: list[str] | None = None,
         limit: int | None = None,
+        model: str | None = None,
+        judge_model: str | None = None,
     ) -> EvalConfig:
         return cls(
-            model=ans.MODEL,
+            model=model or ans.MODEL,
             embedding_model=ans.embedding_model,
-            judge_model=ev.MODEL,
+            judge_model=judge_model or model or ev.MODEL,
             hybrid=ans.HYBRID,
             retrieval_k=ans.RETRIEVAL_K,
             final_k=ans.FINAL_K,
@@ -265,7 +267,14 @@ def summarize_cases(cases: list[CaseResult]) -> EvalSummary:
     )
 
 
-def _run_single_case(index: int, test: TestQuestion, mode: str, k: int) -> CaseResult:
+def _run_single_case(
+    index: int,
+    test: TestQuestion,
+    mode: str,
+    k: int,
+    model: str | None = None,
+    judge_model: str | None = None,
+) -> CaseResult:
     retrieval_eval: ev.RetrievalEval | None = None
     answer_eval: ev.AnswerEval | None = None
     generated_answer: str | None = None
@@ -276,14 +285,26 @@ def _run_single_case(index: int, test: TestQuestion, mode: str, k: int) -> CaseR
     with start_trace("eval.case", mode=mode, category=test.category, index=index) as trace:
         try:
             if mode == "retrieval":
-                retrieval_eval = ev.evaluate_retrieval(test, k=k)
+                retrieval_eval = (
+                    ev.evaluate_retrieval(test, k=k)
+                    if model is None
+                    else ev.evaluate_retrieval(test, k=k, model=model)
+                )
             elif mode == "answer":
-                answer_eval, generated_answer, retrieved_docs = ev.evaluate_answer(test)
+                answer_eval, generated_answer, retrieved_docs = (
+                    ev.evaluate_answer(test)
+                    if model is None and judge_model is None
+                    else ev.evaluate_answer(test, model=model, judge_model=judge_model)
+                )
                 answer_kw_cov = round(
                     ev.calculate_answer_keyword_coverage(test.keywords, generated_answer), 2
                 )
             elif mode == "full":
-                answer_eval, generated_answer, retrieved_docs = ev.evaluate_answer(test)
+                answer_eval, generated_answer, retrieved_docs = (
+                    ev.evaluate_answer(test)
+                    if model is None and judge_model is None
+                    else ev.evaluate_answer(test, model=model, judge_model=judge_model)
+                )
                 retrieval_eval = ev.score_retrieval(test, retrieved_docs, k=k)
                 answer_kw_cov = round(
                     ev.calculate_answer_keyword_coverage(test.keywords, generated_answer), 2
@@ -318,6 +339,8 @@ def run_evaluation(
     k: int = 10,
     concurrency: int = 1,
     tag: str = "",
+    model: str | None = None,
+    judge_model: str | None = None,
     save_report: bool = True,
     save_dir: Path = EVAL_RUNS_DIR,
     progress_callback: Callable[[int, int, CaseResult], None] | None = None,
@@ -335,7 +358,7 @@ def run_evaluation(
 
     if concurrency <= 1 or total <= 1:
         for idx, test in enumerate(dataset):
-            res = _run_single_case(idx, test, mode, k)
+            res = _run_single_case(idx, test, mode, k, model=model, judge_model=judge_model)
             results[idx] = res
             if progress_callback:
                 progress_callback(idx + 1, total, res)
@@ -343,7 +366,7 @@ def run_evaluation(
         completed = 0
         with ThreadPoolExecutor(max_workers=concurrency) as pool:
             future_map = {
-                pool.submit(_run_single_case, idx, test, mode, k): idx
+                pool.submit(_run_single_case, idx, test, mode, k, model, judge_model): idx
                 for idx, test in enumerate(dataset)
             }
             for future in as_completed(future_map):
@@ -359,7 +382,14 @@ def run_evaluation(
         run_id=uuid.uuid4().hex[:10],
         tag=tag,
         created_at=datetime.now(timezone.utc).isoformat(),
-        config=EvalConfig.from_runtime(mode=mode, eval_k=k, categories=categories, limit=limit),
+        config=EvalConfig.from_runtime(
+            mode=mode,
+            eval_k=k,
+            categories=categories,
+            limit=limit,
+            model=model,
+            judge_model=judge_model,
+        ),
         summary=summarize_cases(final_cases),
         cases=final_cases,
     )
@@ -559,6 +589,8 @@ def _cli(argv: list[str] | None = None) -> int:
     run_p.add_argument("--k", type=int, default=10)
     run_p.add_argument("--concurrency", type=int, default=1)
     run_p.add_argument("--tag", default="")
+    run_p.add_argument("--model", default=None)
+    run_p.add_argument("--judge-model", default=None)
     run_p.add_argument("--hybrid", choices=["0", "1"], default=None)
     run_p.add_argument("--no-save", action="store_true")
     run_p.add_argument("--min-mrr", type=float, default=None)
@@ -587,6 +619,8 @@ def _cli(argv: list[str] | None = None) -> int:
             k=args.k,
             concurrency=args.concurrency,
             tag=args.tag,
+            model=args.model,
+            judge_model=args.judge_model,
             save_report=False,
         )
         if not args.no_save:

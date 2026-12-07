@@ -70,6 +70,7 @@ Dashed lines are active only when hybrid search is enabled.
 │   ├── framework.py            # eval runner, JSON reports, run comparison, regression gates CLI
 │   ├── test.py                 # test question model and loader
 │   └── tests.jsonl             # 150 test questions
+├── implementation/             # LangChain baseline (RecursiveCharacterTextSplitter + Chroma)
 ├── knowledge-base/             # source documents (markdown), one folder per type
 ├── tests/                      # unit tests, run without API keys
 ├── .github/workflows/ci.yml    # lint and tests on every push and pull request
@@ -81,7 +82,9 @@ Dashed lines are active only when hybrid search is enabled.
 
 - Python 3.12 or newer
 - [uv](https://docs.astral.sh/uv/)
-- OpenAI API key (embeddings, chunking, query rewriting, reranking and answer generation)
+- API key for OpenAI (embeddings, and default LLM inference), plus optional `GROQ_API_KEY`, `OPENROUTER_API_KEY`, and/or `KLIO_API_KEY` for Groq, OpenRouter, and Klio LLM inference.
+
+> **Note on `implementation/`:** The `implementation/` directory contains a simpler LangChain-based RAG baseline (`RecursiveCharacterTextSplitter` + LangChain `Chroma` + `HuggingFaceEmbeddings`/`OpenAIEmbeddings`), kept as a minimal reference alongside the production `rag/` pipeline. The web app, evaluation framework, and automated test suite use `rag/`. Running `implementation/` directly requires LangChain packages (`langchain-openai`, `langchain-chroma`, `langchain-huggingface`, `langchain-community`, `langchain-text-splitters`) that are not part of the default `pyproject.toml` dependencies.
 
 Install dependencies:
 
@@ -97,22 +100,28 @@ Create a `.env` file in the project root:
 
 ```env
 OPENAI_API_KEY=your_openai_key
+# Optional additional LLM providers:
+# GROQ_API_KEY=your_groq_key
+# OPENROUTER_API_KEY=your_openrouter_key
+# KLIO_API_KEY=your_klio_key
 ```
 
 | Setting | Where | Default | Purpose |
 |---|---|---|---|
 | `INGEST_MODEL` | environment | `openai/gpt-5.4-nano` | Model used for chunking |
-| `MODEL` | `answer.py` | `openai/gpt-5.4-mini` | Rewriting, reranking and answering |
+| `MODEL` | environment | `openai/gpt-5.4-mini` | Rewriting, reranking and answering (`openai/...`, `groq/...`, `openrouter/...`, `klio/...`) |
+| `EVAL_MODEL` | environment | `MODEL` (`openai/gpt-5.4-mini`) | LLM-as-judge model for answer evaluation |
 | `embedding_model` | `ingest.py`, `answer.py` | `text-embedding-3-large` | Embeddings |
 | `RAG_HYBRID` | environment | `0` | Set to `1` to enable hybrid search |
 | `RAG_TRACE_FILE` | environment | unset | Optional JSONL path for persisted query/ingest traces (e.g. `logs/traces.jsonl`) |
 | `RAG_LOG_FORMAT` | environment | `text` | Set to `json` for structured JSON logs with `trace_id` / `span_id` |
+| `LITELLM_DEBUG` | environment | `1` (server) / `0` | Calls `litellm.turn_on_debug()` for verbose LiteLLM request/response traces |
 | `RETRIEVAL_K` | `answer.py` | `20` | Candidates fetched per query |
 | `FINAL_K` | `answer.py` | `10` | Chunks passed to the answering model |
 | `AVERAGE_CHUNK_SIZE` | `ingest.py` | `100` | Characters per chunk, used to estimate the minimum chunk count |
 | `WORKERS` | `ingest.py` | `3` | Parallel chunking processes (set to `1` on rate-limit errors) |
 
-Models are called through [LiteLLM](https://github.com/BerriAI/litellm), so they can be replaced by changing the model string. 
+Models are called through [LiteLLM](https://github.com/BerriAI/litellm), supporting OpenAI (`openai/...`), Groq (`groq/openai/gpt-oss-120b`, `groq/llama-3.1-8b-instant`), OpenRouter (`openrouter/openai/gpt-4o-mini`, `openrouter/anthropic/claude-3.5-sonnet`, `openrouter/google/gemini-2.5-flash`), and [Klio](https://klio.tech/) (`klio/zai-org/GLM-5.3-Flash`, `klio/deepseek/deepseek-v4.1-flash-1017`, or a self-deployed model like `klio/qwen3-14b` via `KLIO_API_BASE` + `KLIO_TOKEN`/`KLIO_API_KEY`) by setting `MODEL`, `INGEST_MODEL`, `EVAL_MODEL`, or selecting a model in the Chat or Evaluate UI when the corresponding API key is configured. If `OPENAI_API_KEY` is unavailable or out of credits during retrieval, embeddings automatically fall back to OpenRouter when `OPENROUTER_API_KEY` is set.
 
 Retries are bounded. Answer-time calls make 4 attempts with 1 to 30 seconds between them. Ingestion makes 5 attempts with 10 to 240 seconds between them. Errors that retrying cannot fix (unknown model, invalid key, no access, invalid request) are raised immediately.
 
@@ -146,7 +155,15 @@ Run it as a module from the project root. The command uses paid OpenAI calls for
 uv run python server.py
 ```
 
-Open http://127.0.0.1:8000. The API is documented at http://127.0.0.1:8000/docs, and Prometheus metrics are at `/metrics`.
+Open http://127.0.0.1:8000. The API is documented at http://127.0.0.1:8000/docs, health/vector-store status is at `/health`, and Prometheus metrics are at `/metrics`.
+
+#### Or run everything with Docker
+
+```bash
+docker compose up --build
+```
+
+On startup, `entrypoint.py` checks `collection.count()`. If the vector store is empty, it automatically runs `python -m rag.ingest` before starting FastAPI. ChromaDB, evaluation runs, and trace logs persist in Docker volumes, and the container healthcheck verifies the vector store is non-empty.
 
 If the assistant answers that it does not know things that are in the documents, the vector store is probably empty. Check it:
 
@@ -230,7 +247,7 @@ uv run ruff check .
 
 The tests need no API keys and make no network calls. They cover the evaluation metrics, the test set, retrieval and merging, query fusion, reranker validation, retries, hybrid search, prompt-injection defences, ingestion helpers, observability, the evaluation framework and the HTTP API. GitHub Actions runs the linter and the tests on every push and pull request.
 
-Not covered by automated tests: answer quality, real embedding and LLM calls, and the browser UI.
+Not covered by automated tests: answer quality, real embedding and LLM calls, the LangChain baseline in `implementation/`, and the browser UI.
 
 ## Known limitations
 

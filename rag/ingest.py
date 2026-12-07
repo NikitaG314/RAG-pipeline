@@ -1,3 +1,4 @@
+import os
 from pathlib import Path
 from openai import OpenAI
 from dotenv import load_dotenv
@@ -17,6 +18,7 @@ from tenacity import retry, retry_if_not_exception_type, stop_after_attempt, wai
 from rag.security import find_injection_patterns
 from rag.observability import (
     record_span_usage,
+    resolve_completion_kwargs,
     set_span_attribute,
     start_trace,
     trace_span,
@@ -24,7 +26,7 @@ from rag.observability import (
 
 load_dotenv(override=True)
 
-MODEL = "openai/gpt-5.4-nano"
+MODEL = os.getenv("INGEST_MODEL", "openai/gpt-5.4-nano")
 
 DB_NAME = str(Path(__file__).parent.parent / "preprocessed_db")
 collection_name = "docs"
@@ -124,7 +126,7 @@ def make_messages(document):
 @retry_llm
 def process_document(document):
     messages = make_messages(document)
-    response = completion(model=MODEL, messages=messages, response_format=Chunks)
+    response = completion(**resolve_completion_kwargs(MODEL), messages=messages, response_format=Chunks)
     reply = response.choices[0].message.content
     doc_as_chunks = Chunks.model_validate_json(reply).chunks
     return [chunk.as_result(document) for chunk in doc_as_chunks]
@@ -148,7 +150,7 @@ def process_document_safe(document):
 def preflight():
     """Fail fast with the real error before paying for every document."""
     try:
-        completion(model=MODEL, messages=[{"role": "user", "content": "ping"}])
+        completion(**resolve_completion_kwargs(MODEL), messages=[{"role": "user", "content": "ping"}])
     except Exception as e:
         raise SystemExit(
             f"Chunking model '{MODEL}' is not usable: {type(e).__name__}: {e}\n"

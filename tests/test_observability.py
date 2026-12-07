@@ -136,3 +136,22 @@ def test_json_log_formatter_includes_trace_context():
             assert formatted["trace_id"] == trace.trace_id
             assert formatted["span_id"] == span.span_id
             assert formatted["message"] == "hello world"
+
+
+def test_resolve_completion_kwargs_for_klio(monkeypatch):
+    monkeypatch.setenv("KLIO_API_KEY", "klio-test-key")
+    kwargs = obs.resolve_completion_kwargs("klio/zai-org/GLM-5.3-Flash")
+    assert kwargs["model"] == "openai/zai-org/GLM-5.3-Flash"
+    assert kwargs["api_base"] == "https://api.klio.tech/v1"
+    assert kwargs["api_key"] == "klio-test-key"
+
+    assert obs.resolve_completion_kwargs("openai/gpt-5.4-mini") == {"model": "openai/gpt-5.4-mini"}
+
+
+def test_configure_logging_enables_litellm_debug(monkeypatch):
+    import litellm
+
+    called = []
+    monkeypatch.setattr(litellm, "turn_on_debug", lambda: called.append(True))
+    obs.configure_logging(litellm_debug=True)
+    assert called == [True]

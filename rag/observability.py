@@ -26,6 +26,10 @@ MODEL_PRICING_PER_1M: dict[str, tuple[float, float]] = {
     "gpt-5.4": (2.50, 10.00),
     "gpt-4o-mini": (0.15, 0.60),
     "gpt-4o": (2.50, 10.00),
+    "llama-3.3-70b-versatile": (0.59, 0.79),
+    "llama-3.1-8b-instant": (0.05, 0.08),
+    "deepseek-v4.1-flash-1017": (0.036, 0.50),
+    "glm-5.3-flash": (0.0356, 0.0815),
     "text-embedding-3-large": (0.13, 0.0),
     "text-embedding-3-small": (0.02, 0.0),
 }
@@ -99,6 +103,17 @@ _ACTIVE_TRACE: contextvars.ContextVar[Trace | None] = contextvars.ContextVar(
 _ACTIVE_SPAN_ID: contextvars.ContextVar[str | None] = contextvars.ContextVar(
     "rag_active_span_id", default=None
 )
+
+
+def resolve_completion_kwargs(model: str) -> dict[str, Any]:
+    """Resolve LiteLLM completion kwargs for standard and Klio OpenAI-compatible models."""
+    if model.startswith("klio/"):
+        return {
+            "model": f"openai/{model.removeprefix('klio/')}",
+            "api_base": os.getenv("KLIO_API_BASE", "https://api.klio.tech/v1"),
+            "api_key": os.getenv("KLIO_API_KEY") or os.getenv("KLIO_TOKEN"),
+        }
+    return {"model": model}
 
 
 def estimate_cost(model: str | None, prompt_tokens: int, completion_tokens: int) -> float:
@@ -459,7 +474,11 @@ class JsonLogFormatter(logging.Formatter):
         return json.dumps(payload)
 
 
-def configure_logging(level: int | str = logging.INFO, fmt: str | None = None) -> None:
+def configure_logging(
+    level: int | str = logging.INFO,
+    fmt: str | None = None,
+    litellm_debug: bool | None = None,
+) -> None:
     """Configure root logging with either plain text or structured JSON formatting."""
     chosen = (fmt or os.getenv("RAG_LOG_FORMAT", "text")).lower()
     handler = logging.StreamHandler()
@@ -473,3 +492,13 @@ def configure_logging(level: int | str = logging.INFO, fmt: str | None = None) -
     root.handlers.clear()
     root.addHandler(handler)
     root.setLevel(level)
+
+    debug_enabled = (
+        litellm_debug
+        if litellm_debug is not None
+        else os.getenv("LITELLM_DEBUG", "0") == "1"
+    )
+    if debug_enabled:
+        import litellm
+
+        litellm.turn_on_debug()

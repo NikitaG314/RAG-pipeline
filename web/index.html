@@ -33,6 +33,7 @@
           </div>
         </div>
         <form id="composer" class="composer">
+          <select id="model" aria-label="Model"></select>
           <label for="input" class="sr-only">Your question</label>
           <textarea id="input" rows="1" placeholder="Ask a question… (Enter to send, Shift+Enter for a new line)" required></textarea>
           <button type="submit" id="send" class="primary">Send</button>
@@ -59,6 +60,7 @@
             <option value="answer">Answer judge only</option>
           </select>
         </label>
+        <label>Model <select id="eval-model" name="model"></select></label>
         <label>Question limit <input name="limit" type="number" min="1" placeholder="All 150"></label>
         <label>Tag <input name="tag" maxlength="60" placeholder="e.g. hybrid-on"></label>
         <button class="primary" id="eval-start">Run evaluation</button>

@@ -95,7 +95,8 @@ async function send(text) {
   addMessage("user", esc(text));
   const pending = addMessage("assistant", `<span class="typing"><span></span><span></span><span></span></span>`);
   try {
-    const data = await api("/api/chat", { method: "POST", body: JSON.stringify({ message: text, history }) });
+    const model = $("#model")?.value || null;
+    const data = await api("/api/chat", { method: "POST", body: JSON.stringify({ message: text, history, model }) });
     history.push({ role: "user", content: text }, { role: "assistant", content: data.answer });
     pending.innerHTML = `${md(data.answer)}<div class="meta">${data.sources.length} sources · ${ms(data.trace.duration_ms)} · ${usd(data.trace.total_usage.cost_usd)}</div>`;
     pending.addEventListener("click", () => showInspector(data, pending));
@@ -152,7 +153,12 @@ async function pollJob() {
 $("#eval-form").addEventListener("submit", async (e) => {
   e.preventDefault();
   const f = new FormData(e.target);
-  const body = { mode: f.get("mode"), tag: f.get("tag"), limit: f.get("limit") ? Number(f.get("limit")) : null };
+  const body = {
+    mode: f.get("mode"),
+    model: f.get("model") || null,
+    tag: f.get("tag"),
+    limit: f.get("limit") ? Number(f.get("limit")) : null,
+  };
   $("#eval-result").innerHTML = "";
   try {
     await api("/api/evals", { method: "POST", body: JSON.stringify(body) });
@@ -223,5 +229,11 @@ async function loadMetrics() {
   if ($("#view-metrics").classList.contains("active")) metricsTimer = setTimeout(loadMetrics, 5000);
 }
 
-// Resume the progress view if an eval is already running when the page loads.
+// Populate available models (OpenAI, Groq, OpenRouter) and resume any running eval job.
+api("/api/models").then((m) => {
+  const opts = m.models.map((id) => `<option value="${esc(id)}"${id === m.default ? " selected" : ""}>${esc(id)}</option>`).join("");
+  for (const sel of [$("#model"), $("#eval-model")]) {
+    if (sel) sel.innerHTML = opts;
+  }
+}).catch(() => {});
 api("/api/evals/job").then((j) => j.running && pollJob()).catch(() => {});
