@@ -9,6 +9,14 @@ from tenacity import retry, stop_after_attempt, wait_exponential
 import logging
 from pro_implementation.security import neutralize_markup
 from pro_implementation.hybrid import Bm25Index, reciprocal_rank_fusion
+from pro_implementation.observability import (
+    Trace,
+    get_active_trace,
+    record_span_usage,
+    set_span_attribute,
+    start_trace,
+    trace_span,
+)
 load_dotenv(override=True)
 
 MODEL = "openai/gpt-5.4-mini"
@@ -97,10 +105,14 @@ Reply only with the list of ranked chunk ids, nothing else. Include all the chun
         {"role": "system", "content": system_prompt},
         {"role": "user", "content": user_prompt},
     ]
-    response = completion(model=MODEL, messages=messages, response_format=RankOrder)
-    reply = response.choices[0].message.content
-    order = RankOrder.model_validate_json(reply).order
-    return apply_order(chunks, order)
+    with trace_span("rag.rerank", model=MODEL, input_count=len(chunks)):
+        response = completion(model=MODEL, messages=messages, response_format=RankOrder)
+        record_span_usage(response, model=MODEL)
+        reply = response.choices[0].message.content
+        order = RankOrder.model_validate_json(reply).order
+        ranked = apply_order(chunks, order)
+        set_span_attribute("output_count", len(ranked))
+        return ranked
 
 def format_context(chunks):
     """Wrap every chunk in <document> tags; document text cannot close or forge the tag."""
@@ -148,8 +160,12 @@ user: What role covers? -> Query: What role FooBar covers?
 
 IMPORTANT: Respond ONLY with the precise knowledgebase query, nothing else.
 """
-    response = completion(model=MODEL, messages=[{"role": "system", "content": message}])
-    return response.choices[0].message.content
+    with trace_span("rag.rewrite_query", model=MODEL):
+        response = completion(model=MODEL, messages=[{"role": "system", "content": message}])
+        record_span_usage(response, model=MODEL)
+        rewritten = response.choices[0].message.content
+        set_span_attribute("rewritten_query", rewritten)
+        return rewritten
 
 
 def merge_chunks(chunks, reranked):
@@ -162,12 +178,16 @@ def merge_chunks(chunks, reranked):
 
 
 def fetch_context_unranked(question):
-    query = openai.embeddings.create(model=embedding_model, input=[question]).data[0].embedding
-    results = collection.query(query_embeddings=[query], n_results=RETRIEVAL_K)
-    chunks = []
-    for result in zip(results["documents"][0], results["metadatas"][0]):
-        chunks.append(Result(page_content=result[0], metadata=result[1]))
-    return chunks
+    with trace_span("rag.vector_search", model=embedding_model, k=RETRIEVAL_K):
+        emb_response = openai.embeddings.create(model=embedding_model, input=[question])
+        record_span_usage(emb_response, model=embedding_model)
+        query = emb_response.data[0].embedding
+        results = collection.query(query_embeddings=[query], n_results=RETRIEVAL_K)
+        chunks = []
+        for result in zip(results["documents"][0], results["metadatas"][0]):
+            chunks.append(Result(page_content=result[0], metadata=result[1]))
+        set_span_attribute("results_count", len(chunks))
+        return chunks
 
 
 _bm25_index = None
@@ -186,31 +206,66 @@ def get_bm25_index():
 
 
 def fetch_context_keyword(question):
-    return get_bm25_index().search(question, RETRIEVAL_K)
+    with trace_span("rag.bm25_search", k=RETRIEVAL_K):
+        chunks = get_bm25_index().search(question, RETRIEVAL_K)
+        set_span_attribute("results_count", len(chunks))
+        return chunks
 
 
 def fetch_context(original_question, history=None):
-    rewritten_question = rewrite_query(original_question, history)
-    queries = [original_question, rewritten_question]
-    if HYBRID:
-        rankings = [fetch_context_unranked(q) for q in queries]
-        rankings += [fetch_context_keyword(q) for q in queries]
-        chunks = reciprocal_rank_fusion(rankings)[: RETRIEVAL_K * 2]
-    else:
-        chunks = merge_chunks(fetch_context_unranked(queries[0]), fetch_context_unranked(queries[1]))
-    try:
-        chunks = rerank(original_question, chunks)
-    except Exception:
-        logger.exception("Reranking failed, using retrieval order")
-    return chunks[:FINAL_K]
+    with trace_span("rag.fetch_context", hybrid=HYBRID, retrieval_k=RETRIEVAL_K, final_k=FINAL_K):
+        rewritten_question = rewrite_query(original_question, history)
+        set_span_attribute("rewritten_query", rewritten_question)
+        queries = [original_question, rewritten_question]
+        if HYBRID:
+            rankings = [fetch_context_unranked(q) for q in queries]
+            rankings += [fetch_context_keyword(q) for q in queries]
+            chunks = reciprocal_rank_fusion(rankings)[: RETRIEVAL_K * 2]
+        else:
+            chunks = merge_chunks(fetch_context_unranked(queries[0]), fetch_context_unranked(queries[1]))
+        set_span_attribute("candidate_count", len(chunks))
+        rerank_fallback = False
+        try:
+            chunks = rerank(original_question, chunks)
+        except Exception:
+            rerank_fallback = True
+            trace = get_active_trace()
+            if trace is not None and trace.spans and trace.spans[-1].name == "rag.rerank":
+                trace.spans[-1].status = "fallback"
+            logger.exception("Reranking failed, using retrieval order")
+        final_chunks = chunks[:FINAL_K]
+        set_span_attribute("rerank_fallback", rerank_fallback)
+        set_span_attribute("final_count", len(final_chunks))
+        set_span_attribute("empty_retrieval", len(final_chunks) == 0)
+        set_span_attribute(
+            "sources",
+            sorted({str(c.metadata.get("source", "")) for c in final_chunks if c.metadata}),
+        )
+        return final_chunks
 
+
+def answer_question_with_trace(question: str, history: list[dict] | None = None) -> tuple[str, list, Trace]:
+    """Answer a question using RAG and return (answer, retrieved_chunks, trace)."""
+    history = history or []
+    with start_trace(
+        "rag.answer",
+        question=question,
+        model=MODEL,
+        hybrid=HYBRID,
+        history_len=len(history),
+    ) as trace:
+        chunks = fetch_context(question, history)
+        messages = make_rag_messages(question, history, chunks)
+        with trace_span("rag.generate", model=MODEL, context_chunks=len(chunks)):
+            response = completion(model=MODEL, messages=messages)
+            record_span_usage(response, model=MODEL)
+            answer_text = response.choices[0].message.content
+        return answer_text, chunks, trace
 
 
 def answer_question(question: str, history: list[dict] = []) -> tuple[str, list]:
     """
     Answer a question using RAG and return the answer and the retrieved context
     """
-    chunks = fetch_context(question, history)
-    messages = make_rag_messages(question, history, chunks)
-    response = completion(model=MODEL, messages=messages)
-    return response.choices[0].message.content, chunks
+    answer_text, chunks, _ = answer_question_with_trace(question, history)
+    return answer_text, chunks

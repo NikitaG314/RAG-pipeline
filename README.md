@@ -27,8 +27,9 @@ The pipeline combines LLM-based chunking, query rewriting, dual-query vector ret
 - **LLM reranking with validation.** Candidates are reordered by a structured-output reranker. Invalid or missing ids from the model cannot drop or duplicate chunks. If reranking fails, retrieval order is used.
 - **Grounded answering.** The top chunks are placed in the system prompt inside `<document>` tags. The model is instructed to say so when it does not know.
 - **Prompt-injection hardening.** Retrieved text is treated as untrusted input, see [Security](#security).
-- **Chat UI** with a side panel that shows the retrieved context and its sources.
-- **Evaluation dashboard** for retrieval metrics (MRR, nDCG, keyword coverage) and answer metrics (accuracy, completeness, relevance).
+- **Chat UI** with a side panel showing retrieved sources and a live Trace & Session Metrics inspector.
+- **Observability & runtime metrics** with per-stage tracing (`rewrite_query`, `vector_search`, `bm25_search`, `rerank`, `generate`), token & USD cost tracking, p50/p95 latency, fallback/error counters, Prometheus text export, and optional JSONL trace logging.
+- **Evaluation framework & dashboard** for retrieval metrics (MRR, nDCG@10, Hit Rate@10, Precision@10, Recall@10 / keyword coverage), LLM-as-judge answer metrics (accuracy, completeness, relevance, faithfulness), persisted JSON reports in `eval_runs/`, run comparison, and regression gates.
 
 ## Architecture
 
@@ -74,9 +75,11 @@ Dashed lines are active only when hybrid search is enabled.
 │   ├── ingest.py               # LLM chunking, embeddings, vector store creation
 │   ├── answer.py               # retrieval, hybrid search, reranking, answer generation
 │   ├── hybrid.py               # BM25 index and Reciprocal Rank Fusion
+│   ├── observability.py        # tracing spans, token/cost tracking, metrics & Prometheus export
 │   └── security.py             # prompt-injection helpers
 ├── evaluation/
 │   ├── eval.py                 # retrieval and answer metrics
+│   ├── framework.py            # eval runner, JSON reports, run comparison, regression gates CLI
 │   ├── test.py                 # test question model and loader
 │   └── tests.jsonl             # 150 test questions
 ├── implementation/             # simpler baseline, kept for comparison (see note below)
@@ -117,6 +120,8 @@ OPENAI_API_KEY=your_openai_key
 | `MODEL` | `answer.py` | `openai/gpt-5.4-mini` | Rewriting, reranking and answering |
 | `embedding_model` | `ingest.py`, `answer.py` | `text-embedding-3-large` | Embeddings |
 | `RAG_HYBRID` | environment | `0` | Set to `1` to enable hybrid search |
+| `RAG_TRACE_FILE` | environment | unset | Optional JSONL path for persisted query/ingest traces (e.g. `logs/traces.jsonl`) |
+| `RAG_LOG_FORMAT` | environment | `text` | Set to `json` for structured JSON logs with `trace_id` / `span_id` |
 | `RETRIEVAL_K` | `answer.py` | `20` | Candidates fetched per query |
 | `FINAL_K` | `answer.py` | `10` | Chunks passed to the answering model |
 | `AVERAGE_CHUNK_SIZE` | `ingest.py` | `100` | Characters per chunk, used to estimate the minimum chunk count |
@@ -166,18 +171,36 @@ uv run python -c "from pro_implementation.answer import collection; print(collec
 
 ### 4. Evaluate
 
+Launch the Gradio evaluation & observability dashboard:
+
 ```bash
 uv run python evaluator.py
 ```
 
-The dashboard runs the 150 test questions and reports:
+Or run evaluations, compare saved runs, and enforce regression thresholds from the CLI:
+
+```bash
+# Run retrieval eval on 20 questions with concurrency and save a tagged report to eval_runs/
+uv run python -m evaluation.framework run --mode retrieval --limit 20 --concurrency 4 --tag baseline --min-mrr 0.75
+
+# Run full eval (retrieval + answer + faithfulness + telemetry)
+uv run python -m evaluation.framework run --mode full --tag hybrid-on --hybrid 1
+
+# Compare two saved runs
+uv run python -m evaluation.framework compare eval_runs/<baseline>.json eval_runs/<candidate>.json
+```
+
+The dashboard and framework report:
 
 | Metric | Meaning |
 |---|---|
 | MRR | Mean reciprocal rank of the first retrieved chunk that contains each expected keyword |
 | nDCG | Ranking quality with binary relevance per keyword, top 10 |
-| Keyword coverage | Share of expected keywords found in the retrieved chunks |
-| Accuracy, completeness, relevance | LLM-as-judge scores from 1 to 5 against the reference answer |
+| Hit Rate@10 | Share of questions with at least one expected keyword in the top 10 chunks |
+| Precision@10 | Share of top 10 retrieved chunks containing at least one expected keyword |
+| Keyword coverage (Recall@10) | Share of expected keywords found in the retrieved chunks |
+| Accuracy, completeness, relevance, faithfulness | LLM-as-judge scores from 1 to 5 against the reference answer and retrieved context |
+| Latency, tokens, cost, fallbacks | Per-stage p50/p95 latency, prompt/completion tokens, estimated USD cost, and rerank fallback rate |
 
 The test questions cover seven categories: direct facts (70), temporal (20), spanning (20), comparative (10), numerical (10), relationship (10) and holistic (10).
 

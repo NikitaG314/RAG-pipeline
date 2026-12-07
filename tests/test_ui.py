@@ -71,3 +71,30 @@ def test_gradio_chatbot_output_works_with_chat(monkeypatch):
     monkeypatch.setattr(app, "answer_question", lambda question, history: (question.upper(), []))
     history, _ = app.chat(handler_input)
     assert history[-1]["content"] == "WHO FOUNDED IT?"
+
+
+def test_app_format_observability_renders_session_and_trace():
+    import app
+    from pro_implementation import observability as obs
+
+    obs.METRICS.reset()
+    obs.TRACES.clear()
+    with obs.start_trace("rag.answer"):
+        with obs.trace_span("rag.fetch_context"):
+            obs.set_span_attribute("rewritten_query", "founded?")
+            obs.set_span_attribute("candidate_count", 4)
+            obs.set_span_attribute("final_count", 2)
+
+    md = app.format_observability()
+    assert "Session Metrics" in md
+    assert "Last Trace" in md
+    assert "rag.fetch_context" in md
+
+
+def test_evaluator_refresh_observability_returns_summary_table_and_prometheus():
+    import evaluator
+
+    summary_md, traces_df, prom_text = evaluator.refresh_observability()
+    assert "Queries:" in summary_md
+    assert "rag_queries_total" in prom_text
+    assert traces_df is not None

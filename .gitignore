@@ -6,3 +6,5 @@ __pycache__/
 .ruff_cache/
 preprocessed_db/
 vector_db/
+eval_runs/
+logs/

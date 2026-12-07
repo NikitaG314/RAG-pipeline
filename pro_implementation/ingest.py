@@ -15,6 +15,12 @@ from litellm.exceptions import (
 )
 from tenacity import retry, retry_if_not_exception_type, stop_after_attempt, wait_exponential
 from pro_implementation.security import find_injection_patterns
+from pro_implementation.observability import (
+    record_span_usage,
+    set_span_attribute,
+    start_trace,
+    trace_span,
+)
 
 load_dotenv(override=True)
 
@@ -178,35 +184,58 @@ def report_suspicious_chunks(chunks):
     return suspicious
 
 def create_embeddings(chunks):
-    chroma = PersistentClient(path=DB_NAME)
-    if collection_name in [c.name for c in chroma.list_collections()]:
-        chroma.delete_collection(collection_name)
+    with trace_span("ingest.embeddings", model=embedding_model, chunk_count=len(chunks)):
+        chroma = PersistentClient(path=DB_NAME)
+        if collection_name in [c.name for c in chroma.list_collections()]:
+            chroma.delete_collection(collection_name)
 
-    texts = [chunk.page_content for chunk in chunks]
+        texts = [chunk.page_content for chunk in chunks]
 
-    
-    all_embeddings = []
-    for i in range(0, len(texts), BATCH_SIZE):
-        batch = texts[i : i + BATCH_SIZE]
-        batch_emb = openai.embeddings.create(model=embedding_model, input=batch).data
-        all_embeddings.extend(batch_emb)
-    emb = all_embeddings
+        all_embeddings = []
+        for i in range(0, len(texts), BATCH_SIZE):
+            batch = texts[i : i + BATCH_SIZE]
+            resp = openai.embeddings.create(model=embedding_model, input=batch)
+            record_span_usage(resp, model=embedding_model)
+            all_embeddings.extend(resp.data)
+        emb = all_embeddings
 
-    vectors = [e.embedding for e in emb]
+        vectors = [e.embedding for e in emb]
 
-    collection = chroma.get_or_create_collection(collection_name)
+        collection = chroma.get_or_create_collection(collection_name)
 
-    ids = [str(i) for i in range(len(chunks))]
-    metas = [chunk.metadata for chunk in chunks]
+        ids = [str(i) for i in range(len(chunks))]
+        metas = [chunk.metadata for chunk in chunks]
 
-    collection.add(ids=ids, embeddings=vectors, documents=texts, metadatas=metas)
-    print(f"Vectorstore created with {collection.count()} documents")
+        collection.add(ids=ids, embeddings=vectors, documents=texts, metadatas=metas)
+        print(f"Vectorstore created with {collection.count()} documents")
+
+
+def run_ingestion():
+    """Run the full ingestion pipeline under an observability trace."""
+    with start_trace("rag.ingest", model=MODEL, embedding_model=embedding_model) as trace:
+        with trace_span("ingest.preflight"):
+            preflight()
+        with trace_span("ingest.fetch_documents"):
+            documents = fetch_documents()
+            set_span_attribute("document_count", len(documents))
+        with trace_span("ingest.chunking", workers=WORKERS, document_count=len(documents)):
+            chunks = create_chunks(documents)
+            set_span_attribute("chunk_count", len(chunks))
+        with trace_span("ingest.security_scan", chunk_count=len(chunks)):
+            suspicious = report_suspicious_chunks(chunks)
+            set_span_attribute("suspicious_count", len(suspicious))
+        create_embeddings(chunks)
+        trace.attributes["document_count"] = len(documents)
+        trace.attributes["chunk_count"] = len(chunks)
+        trace.attributes["suspicious_count"] = len(suspicious)
+    print(
+        f"Ingestion complete in {trace.duration_ms / 1000:.2f}s | "
+        f"docs={len(documents)} chunks={len(chunks)} "
+        f"suspicious={len(suspicious)} embed_tokens={trace.total_usage.total_tokens} "
+        f"est_cost=${trace.total_usage.cost_usd:.4f}"
+    )
+    return trace
 
 
 if __name__ == "__main__":
-    preflight()
-    documents = fetch_documents()
-    chunks = create_chunks(documents)
-    report_suspicious_chunks(chunks)
-    create_embeddings(chunks)
-    print("Ingestion complete")
+    run_ingestion()
