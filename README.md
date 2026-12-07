@@ -6,6 +6,18 @@ Retrieval-Augmented Generation (RAG) pipeline for question answering over a comp
 
 The pipeline combines LLM-based chunking, query rewriting, dual-query vector retrieval, optional hybrid search (BM25 + Reciprocal Rank Fusion), validated LLM reranking and grounded answering. A web app (FastAPI + plain HTML/CSS/JS) shows each answer with its sources and a per-stage trace, runs evaluations on a 150-question test set, compares runs and displays live metrics.
 
+## RAG Chat
+
+![RAG Chat](docs/rag_chat.png)
+
+## Retrieval Evaluation
+
+![Retrieval Evaluation](docs/Retrieval%20Evaluation.png)
+
+## Metrics
+
+![Metrics](docs/metrics.png)
+
 ## Features
 
 - **LLM-based chunking.** Each document is split by an LLM into overlapping chunks. Every chunk gets a headline, a summary and the original text, which are embedded together.
