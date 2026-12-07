@@ -1,6 +1,7 @@
 # RAG Assistant
 
 ![CI](https://github.com/NikitaG314/RAG-pipeline/actions/workflows/ci.yml/badge.svg)
+![CI](https://github.com/NikitaG314/RAG-pipeline/actions/workflows/ci.yml/badge.svg)
 
 Retrieval-Augmented Generation (RAG) pipeline for question answering over a company knowledge base. The data is a sample dataset about a fictional company, Insurellm, and is not real company data.
 
@@ -269,3 +270,4 @@ Not covered by automated tests: answer quality, real embedding and LLM calls, th
 - LLM reranking adds latency and cost to every question.
 - The injection scan is a heuristic and only produces warnings.
 - Metrics, traces and the running evaluation job live in the server process memory and reset on restart. Set `RAG_TRACE_FILE` to keep traces. Only one evaluation can run at a time.
+- The app requires Gradio 6. Handlers receive message content as a list of blocks, which `app.py` converts to plain text.
