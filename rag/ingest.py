@@ -14,8 +14,8 @@ from litellm.exceptions import (
     PermissionDeniedError,
 )
 from tenacity import retry, retry_if_not_exception_type, stop_after_attempt, wait_exponential
-from pro_implementation.security import find_injection_patterns
-from pro_implementation.observability import (
+from rag.security import find_injection_patterns
+from rag.observability import (
     record_span_usage,
     set_span_attribute,
     start_trace,

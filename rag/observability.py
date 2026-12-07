@@ -354,7 +354,7 @@ class TraceStore:
 
 METRICS = MetricsRegistry()
 TRACES = TraceStore()
-_logger = logging.getLogger("pro_implementation.observability")
+_logger = logging.getLogger("rag.observability")
 
 
 def get_last_trace() -> Trace | None:

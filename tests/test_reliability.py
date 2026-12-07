@@ -3,7 +3,7 @@ from types import SimpleNamespace
 import pytest
 from tenacity import wait_none
 
-from pro_implementation import answer as ans
+from rag import answer as ans
 
 
 def result(text):

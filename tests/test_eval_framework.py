@@ -5,7 +5,7 @@ import pytest
 from evaluation import eval as ev
 from evaluation import framework as fw
 from evaluation import test as test_models
-from pro_implementation import observability as obs
+from rag import observability as obs
 
 
 def docs(*texts):
@@ -142,7 +142,7 @@ def test_lowest_scoring_orders_worst_cases_first():
     assert worst[0].question == "bad"
 
 
-def test_framework_cli_compare_and_metrics(tmp_path, capsys):
+def test_framework_cli_compare(tmp_path, capsys):
     cases = [
         fw.CaseResult(
             index=0,
@@ -167,7 +167,4 @@ def test_framework_cli_compare_and_metrics(tmp_path, capsys):
     p2 = r1.save(directory=tmp_path)
 
     assert fw._cli(["compare", str(p1), str(p2)]) == 0
-    assert fw._cli(["metrics"]) == 0
-    out = capsys.readouterr().out
-    assert "Comparing baseline=" in out
-    assert "rag_queries_total" in out
+    assert "Comparing baseline=" in capsys.readouterr().out

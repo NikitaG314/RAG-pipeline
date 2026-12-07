@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Insurellm Assistant</title>
+  <link rel="stylesheet" href="app.css">
+</head>
+<body>
+  <aside class="sidebar">
+    <div class="brand"><span class="logo" aria-hidden="true">◆</span> Insurellm <small>RAG</small></div>
+    <nav aria-label="Main">
+      <button class="nav active" data-view="chat">Chat</button>
+      <button class="nav" data-view="evaluate">Evaluate</button>
+      <button class="nav" data-view="runs">Runs</button>
+      <button class="nav" data-view="metrics">Metrics</button>
+    </nav>
+    <p class="hint">Answers come from the Insurellm knowledge base. Data is fictional.</p>
+  </aside>
+
+  <main>
+    <!-- Chat -->
+    <section id="view-chat" class="view active">
+      <div class="chat">
+        <div id="messages" class="messages" aria-live="polite">
+          <div class="empty">
+            <h1>Ask about Insurellm</h1>
+            <div class="suggestions">
+              <button class="chip">Who founded Insurellm?</button>
+              <button class="chip">What does Carllm do?</button>
+              <button class="chip">Which contracts include Healthllm?</button>
+            </div>
+          </div>
+        </div>
+        <form id="composer" class="composer">
+          <label for="input" class="sr-only">Your question</label>
+          <textarea id="input" rows="1" placeholder="Ask a question… (Enter to send, Shift+Enter for a new line)" required></textarea>
+          <button type="submit" id="send" class="primary">Send</button>
+        </form>
+      </div>
+      <aside class="inspector">
+        <div class="tabs" role="tablist">
+          <button class="tab active" data-tab="sources" role="tab">Sources</button>
+          <button class="tab" data-tab="trace" role="tab">Trace</button>
+        </div>
+        <div id="inspector-sources" class="tabpanel active"><p class="muted">Sources for the selected answer appear here.</p></div>
+        <div id="inspector-trace" class="tabpanel"><p class="muted">Stage timings, tokens and cost appear here.</p></div>
+      </aside>
+    </section>
+
+    <!-- Evaluate -->
+    <section id="view-evaluate" class="view page">
+      <header><h1>Evaluate</h1><p class="muted">Run the test set against the current pipeline. Reports are saved to <code>eval_runs/</code>.</p></header>
+      <form id="eval-form" class="card form-row">
+        <label>Mode
+          <select name="mode">
+            <option value="retrieval">Retrieval only</option>
+            <option value="full">Full (retrieval + answer judge)</option>
+            <option value="answer">Answer judge only</option>
+          </select>
+        </label>
+        <label>Question limit <input name="limit" type="number" min="1" placeholder="All 150"></label>
+        <label>Tag <input name="tag" maxlength="60" placeholder="e.g. hybrid-on"></label>
+        <button class="primary" id="eval-start">Run evaluation</button>
+      </form>
+      <div id="eval-progress" class="card hidden">
+        <div class="progress"><div id="eval-bar"></div></div>
+        <p id="eval-status" class="muted"></p>
+      </div>
+      <div id="eval-result"></div>
+    </section>
+
+    <!-- Runs -->
+    <section id="view-runs" class="view page">
+      <header><h1>Runs</h1><p class="muted">Pick two saved runs to compare.</p></header>
+      <div class="card form-row">
+        <label>Baseline <select id="baseline"></select></label>
+        <label>Candidate <select id="candidate"></select></label>
+        <button class="primary" id="compare-btn">Compare</button>
+      </div>
+      <div id="compare-result"></div>
+      <div class="card"><table id="runs-table"></table></div>
+    </section>
+
+    <!-- Metrics -->
+    <section id="view-metrics" class="view page">
+      <header><h1>Metrics</h1><p class="muted">Live counters for this server process. Prometheus format at <a href="/metrics" target="_blank">/metrics</a>.</p></header>
+      <div id="kpis" class="kpis"></div>
+      <div class="grid2">
+        <div class="card"><h2>Stage latency</h2><table id="stages-table"></table></div>
+        <div class="card"><h2>Recent traces</h2><table id="traces-table"></table></div>
+      </div>
+    </section>
+  </main>
+
+  <script src="app.js"></script>
+</body>
+</html>

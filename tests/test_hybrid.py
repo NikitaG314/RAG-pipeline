@@ -1,5 +1,5 @@
-from pro_implementation import answer as ans
-from pro_implementation.hybrid import Bm25Index, reciprocal_rank_fusion, tokenize
+from rag import answer as ans
+from rag.hybrid import Bm25Index, reciprocal_rank_fusion, tokenize
 
 
 def result(text):

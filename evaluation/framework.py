@@ -17,8 +17,8 @@ from pydantic import BaseModel, Field
 
 from evaluation import eval as ev
 from evaluation.test import TestQuestion, load_tests
-from pro_implementation import answer as ans
-from pro_implementation.observability import METRICS, Trace, _percentile, start_trace
+from rag import answer as ans
+from rag.observability import Trace, _percentile, start_trace
 
 EVAL_RUNS_DIR = Path(__file__).resolve().parent.parent / "eval_runs"
 
@@ -572,7 +572,6 @@ def _cli(argv: list[str] | None = None) -> int:
     cmp_p.add_argument("candidate", type=Path)
 
     sub.add_parser("list", help="List saved evaluation reports")
-    sub.add_parser("metrics", help="Print live Prometheus metrics snapshot")
 
     args = parser.parse_args(argv)
 
@@ -605,7 +604,7 @@ def _cli(argv: list[str] | None = None) -> int:
         if args.min_faithfulness is not None:
             thresholds["min_faithfulness"] = args.min_faithfulness
         if args.max_p95_ms is not None:
-            thresholds["max_p95_ms"] = args.max_p95_ms
+            thresholds["max_p95_latency_ms"] = args.max_p95_ms
 
         if thresholds:
             passed, checks = check_thresholds(report, thresholds)
@@ -630,10 +629,6 @@ def _cli(argv: list[str] | None = None) -> int:
             print("No saved evaluation reports found.")
         for p in paths:
             print(p)
-        return 0
-
-    if args.command == "metrics":
-        print(METRICS.to_prometheus())
         return 0
 
     return 0

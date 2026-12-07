@@ -1,6 +1,6 @@
 from types import SimpleNamespace
 
-from pro_implementation import answer as ans
+from rag import answer as ans
 
 
 def result(text, source="kb/a.md"):

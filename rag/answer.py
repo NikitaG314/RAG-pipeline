@@ -7,9 +7,9 @@ from pydantic import BaseModel, Field
 from pathlib import Path
 from tenacity import retry, stop_after_attempt, wait_exponential
 import logging
-from pro_implementation.security import neutralize_markup
-from pro_implementation.hybrid import Bm25Index, reciprocal_rank_fusion
-from pro_implementation.observability import (
+from rag.security import neutralize_markup
+from rag.hybrid import Bm25Index, reciprocal_rank_fusion
+from rag.observability import (
     Trace,
     get_active_trace,
     record_span_usage,

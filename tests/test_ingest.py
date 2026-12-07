@@ -1,4 +1,4 @@
-from pro_implementation import ingest
+from rag import ingest
 import pickle
 from types import SimpleNamespace
 

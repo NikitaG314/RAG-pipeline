@@ -4,8 +4,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from pro_implementation import answer as ans
-from pro_implementation import observability as obs
+from rag import answer as ans
+from rag import observability as obs
 
 
 @pytest.fixture(autouse=True)

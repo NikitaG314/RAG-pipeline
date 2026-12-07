@@ -4,19 +4,20 @@ version = "0.1.0"
 requires-python = ">=3.12"
 dependencies = [
     "chromadb>=1.5.9",
-    "gradio>=6.31.0",
+    "fastapi>=0.165.2",
     "litellm>=1.108.2",
     "openai>=3.46.0",
-    "pandas>=3.1.1",
     "pydantic>=2.14.3",
     "python-dotenv>=1.2.4",
     "rank-bm25>=0.2.2",
     "tenacity>=9.2.1",
     "tqdm>=4.70.1",
+    "uvicorn[standard]>=0.54.0",
 ]
 
 [dependency-groups]
 dev = [
+    "httpx>=0.28.1",
     "pytest>=9.2.0",
     "ruff>=0.17.4",
 ]

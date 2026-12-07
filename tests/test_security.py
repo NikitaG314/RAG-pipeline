@@ -1,5 +1,5 @@
-from pro_implementation import answer as ans
-from pro_implementation.security import find_injection_patterns, neutralize_markup
+from rag import answer as ans
+from rag.security import find_injection_patterns, neutralize_markup
 
 from tests.helpers import knowledge_base_texts
 
