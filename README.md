@@ -94,7 +94,7 @@ Dashed lines are active only when hybrid search is enabled.
 
 - Python 3.12 or newer
 - [uv](https://docs.astral.sh/uv/)
-- API key for OpenAI (embeddings, and default LLM inference), plus optional `GROQ_API_KEY`, `OPENROUTER_API_KEY`, and/or `KLIO_API_KEY` for Groq, OpenRouter, and Klio LLM inference.
+- API key for OpenAI (embeddings, and default LLM inference), plus optional `GROQ_API_KEY` and/or `OPENROUTER_API_KEY` for Groq and OpenRouter LLM inference.
 
 > **Note on `implementation/`:** The `implementation/` directory contains a simpler LangChain-based RAG baseline (`RecursiveCharacterTextSplitter` + LangChain `Chroma` + `HuggingFaceEmbeddings`/`OpenAIEmbeddings`), kept as a minimal reference alongside the production `rag/` pipeline. The web app, evaluation framework, and automated test suite use `rag/`. Running `implementation/` directly requires LangChain packages (`langchain-openai`, `langchain-chroma`, `langchain-huggingface`, `langchain-community`, `langchain-text-splitters`) that are not part of the default `pyproject.toml` dependencies.
 
@@ -120,7 +120,7 @@ OPENAI_API_KEY=your_openai_key
 | Setting | Where | Default | Purpose |
 |---|---|---|---|
 | `INGEST_MODEL` | environment | `openai/gpt-5.4-nano` | Model used for chunking |
-| `MODEL` | environment | `openai/gpt-5.4-mini` | Rewriting, reranking and answering (`openai/...`, `groq/...`, `openrouter/...`, `klio/...`) |
+| `MODEL` | environment | `openai/gpt-5.4-mini` | Rewriting, reranking and answering (`openai/...`, `groq/...`, `openrouter/...`) |
 | `EVAL_MODEL` | environment | `MODEL` (`openai/gpt-5.4-mini`) | LLM-as-judge model for answer evaluation |
 | `embedding_model` | `ingest.py`, `answer.py` | `text-embedding-3-large` | Embeddings |
 | `RAG_HYBRID` | environment | `0` | Set to `1` to enable hybrid search |
@@ -132,7 +132,7 @@ OPENAI_API_KEY=your_openai_key
 | `AVERAGE_CHUNK_SIZE` | `ingest.py` | `100` | Characters per chunk, used to estimate the minimum chunk count |
 | `WORKERS` | `ingest.py` | `3` | Parallel chunking processes (set to `1` on rate-limit errors) |
 
-Models are called through [LiteLLM](https://github.com/BerriAI/litellm), supporting OpenAI (`openai/...`), Groq (`groq/openai/gpt-oss-120b`, `groq/llama-3.1-8b-instant`), OpenRouter (`openrouter/openai/gpt-4o-mini`, `openrouter/anthropic/claude-3.5-sonnet`, `openrouter/google/gemini-2.5-flash`), and [Klio](https://klio.tech/) (`klio/zai-org/GLM-5.3-Flash`, `klio/deepseek/deepseek-v4.1-flash-1017`, or a self-deployed model like `klio/qwen3-14b` via `KLIO_API_BASE` + `KLIO_TOKEN`/`KLIO_API_KEY`) by setting `MODEL`, `INGEST_MODEL`, `EVAL_MODEL`, or selecting a model in the Chat or Evaluate UI when the corresponding API key is configured. If `OPENAI_API_KEY` is unavailable or out of credits during retrieval, embeddings automatically fall back to OpenRouter when `OPENROUTER_API_KEY` is set.
+Models are called through [LiteLLM](https://github.com/BerriAI/litellm), supporting OpenAI (`openai/...`), Groq (`groq/openai/gpt-oss-120b`, `groq/llama-3.1-8b-instant`), and OpenRouter (`openrouter/openai/gpt-4o-mini`, `openrouter/anthropic/claude-3.5-sonnet`, `openrouter/google/gemini-2.5-flash`) by setting `MODEL`, `INGEST_MODEL`, `EVAL_MODEL`, or selecting a model in the Chat or Evaluate UI when the corresponding API key is configured. If `OPENAI_API_KEY` is unavailable or out of credits during retrieval, embeddings automatically fall back to OpenRouter when `OPENROUTER_API_KEY` is set.
 
 Retries are bounded. Answer-time calls make 4 attempts with 1 to 30 seconds between them. Ingestion makes 5 attempts with 10 to 240 seconds between them. Errors that retrying cannot fix (unknown model, invalid key, no access, invalid request) are raised immediately.
 
@@ -215,13 +215,13 @@ The test questions cover seven categories: direct facts (70), temporal (20), spa
 
 ## Hybrid search
 
-Vector search is weak on exact names, numbers and identifiers. BM25 matches them literally but does not handle paraphrases. With `RAG_HYBRID=1` both are used and their rankings are merged with Reciprocal Rank Fusion:
+Vector search is weak on exact names, numbers and identifiers. BM25 matches them literally but does not handle paraphrases. With `RAG_HYBRID=1` both are used (with English stopword filtering for BM25) and their rankings are merged with weighted Reciprocal Rank Fusion:
 
 ```
-score(d) = sum over ranked lists of 1 / (k + rank(d)),   k = 60
+score(d) = sum over ranked lists of weight / (k + rank(d)),   k = 60
 ```
 
-RRF uses ranks instead of scores because the scores of the two systems are not comparable. A chunk that ranks high in several lists wins. The fused list is cut to `2 x RETRIEVAL_K` candidates before reranking.
+Vector lists carry weight `1.0` and BM25 lists carry weight `0.5`. RRF uses ranks instead of scores because the scores of the two systems are not comparable. A chunk that ranks high in several lists wins. The fused list is cut to `RERANK_K` (`25`) candidates before reranking.
 
 To compare the configurations, run both and open them in the Runs view:
 
@@ -230,7 +230,51 @@ uv run python -m evaluation.framework run --hybrid 0 --tag hybrid-off
 uv run python -m evaluation.framework run --hybrid 1 --tag hybrid-on
 ```
 
-Hybrid search is off by default because its effect on this dataset has to be measured with the commands above before it is made the default.
+## Benchmark results (150 questions)
+
+Evaluated across all 150 questions (`--mode full`, `text-embedding-3-large`, `RETRIEVAL_K=20`, `FINAL_K=10`) with `GLM-5.3-Flash` and `DeepSeek-V4.1-Flash` (same model used for RAG and LLM-as-judge):
+
+| Metric | `GLM-5.3-Flash` (`RAG_HYBRID=0`) | `GLM-5.3-Flash` (`RAG_HYBRID=1`, v1*) | `GLM-5.3-Flash` (`RAG_HYBRID=1`, v2**) | `DeepSeek-V4.1-Flash` (`RAG_HYBRID=1`, v2**) |
+|---|---:|---:|---:|---:|
+| **MRR** | 0.7784 | 0.7808 | 0.7855 | **0.8083** |
+| **nDCG@10** | 0.7955 | 0.7887 | 0.7989 | **0.8266** |
+| **Hit Rate@10** | 98.67% | **100.00%** | 99.33% | **100.00%** |
+| **Precision@10** | 0.6140 | 0.6147 | 0.6527 | **0.7213** |
+| **Keyword Coverage** | 89.8% | 91.3% | 91.2% | **91.7%** |
+| **Accuracy (1–5)** | 4.59 | 4.53 | **4.61** | 4.55 |
+| **Completeness (1–5)** | 4.57 | 4.51 | **4.59** | 4.51 |
+| **Relevance (1–5)** | 4.33 | 4.35 | **4.37** | 4.33 |
+| **Faithfulness (1–5)** | 4.91 | 4.91 | **4.95** | 4.91 |
+| **Latency p50 / p95** | **11.0s / 16.6s** | 12.3s / 36.3s | **11.0s / 16.7s** | 19.2s / 39.2s |
+| **Total Tokens** | **888,286** | 1,280,934 | 1,002,392 | 1,488,279 |
+| **Total Cost (USD)** | **$0.0379** | $0.0621 | $0.0456 | $0.3657 |
+| **Errors / Rerank Fallbacks** | 0 / 0.0% | 0 / 0.0% | 0 / 0.0% | 0 / 0.0% |
+
+\* *v1: equal weights (`1.0`), 40 candidates sent to reranker, no BM25 stopword filtering.*
+\** *v2: weighted RRF (`1.0` vector / `0.5` BM25), BM25 stopword filtering, `RERANK_K=25` cap.*
+
+Key takeaways:
+- **Tuned Hybrid (`v2`) outperforms Vector-only (`RAG_HYBRID=0`):** capping reranker candidates at 25, down-weighting BM25 (`0.5`), and filtering stopwords lifted every retrieval and answer quality metric (`Precision@10`: `0.6140 → 0.6527`, `Accuracy`: `4.59 → 4.61`, `Faithfulness`: `4.91 → 4.95`) while bringing `p95` latency back down from `36.3s` to `16.7s`.
+- **Model trade-off:** `DeepSeek-V4.1-Flash` achieved the strongest retrieval/reranking scores (`MRR 0.8083`, `nDCG@10 0.8266`, `Precision@10 0.7213`, `100%` Hit Rate), while `GLM-5.3-Flash` was ~2x faster, ~8x cheaper, and scored higher on final answer accuracy/faithfulness.
+
+### Independent-judge verification (`openrouter/openai/gpt-4o-mini`)
+
+To eliminate self-judging bias, `GLM-5.3-Flash` (`RAG_HYBRID=0` vs `RAG_HYBRID=1` v2) was also evaluated across all 150 questions using `openrouter/openai/gpt-4o-mini` as an external judge (`0` errors, `0.0%` rerank fallback):
+
+| Metric (judge: `gpt-4o-mini`) | `GLM-5.3-Flash` (`RAG_HYBRID=0`) | `GLM-5.3-Flash` (`RAG_HYBRID=1`, v2) | Delta |
+|---|---:|---:|---:|
+| **MRR** | 0.7930 | **0.8049** | +0.0119 |
+| **nDCG@10** | 0.8112 | **0.8177** | +0.0065 |
+| **Hit Rate@10** | 98.67% | **100.00%** | +1.33% |
+| **Precision@10** | 0.6053 | **0.6393** | +0.0340 |
+| **Keyword Coverage** | 90.2% | **93.1%** | +2.9% |
+| **Accuracy (1–5)** | 4.37 | **4.47** | +0.10 |
+| **Completeness (1–5)** | 4.00 | **4.12** | +0.12 |
+| **Relevance (1–5)** | 3.88 | **3.95** | +0.07 |
+| **Faithfulness (1–5)** | 4.54 | **4.62** | +0.08 |
+| **Latency p50 / p95** | **11.2s / 15.0s** | 11.3s / 17.0s | +0.1s / +2.0s |
+| **Total Tokens** | **891,218** | 982,572 | +91,354 |
+| **Total Cost (USD)** | **$0.0756** | $0.0811 | +$0.0055 |
 
 ## Security
 
@@ -262,10 +306,8 @@ Not covered by automated tests: answer quality, real embedding and LLM calls, th
 
 ## Known limitations
 
-- Retrieval and answer quality have to be measured with the evaluation framework. This repository does not include a results table.
 - The BM25 tokenizer splits on word characters without stemming. For languages with rich inflection a stemmer would be needed.
 - The BM25 index is built once from the stored chunks. Restart the app after re-ingesting.
 - LLM reranking adds latency and cost to every question.
 - The injection scan is a heuristic and only produces warnings.
 - Metrics, traces and the running evaluation job live in the server process memory and reset on restart. Set `RAG_TRACE_FILE` to keep traces. Only one evaluation can run at a time.
-- The app requires Gradio 6. Handlers receive message content as a list of blocks, which `app.py` converts to plain text.

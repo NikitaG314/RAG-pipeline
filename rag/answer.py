@@ -1,19 +1,19 @@
+import logging
 import os
-from openai import OpenAI
+import threading
+from pathlib import Path
 from dotenv import load_dotenv
+from openai import OpenAI
 from chromadb import PersistentClient
 from litellm import completion
 from pydantic import BaseModel, Field
-from pathlib import Path
 from tenacity import retry, stop_after_attempt, wait_exponential
-import logging
 from rag.security import neutralize_markup
 from rag.hybrid import Bm25Index, reciprocal_rank_fusion
 from rag.observability import (
     Trace,
     get_active_trace,
     record_span_usage,
-    resolve_completion_kwargs,
     set_span_attribute,
     start_trace,
     trace_span,
@@ -46,7 +46,10 @@ chroma = PersistentClient(path=DB_NAME)
 collection = chroma.get_or_create_collection(collection_name)
 
 RETRIEVAL_K = 20
+RERANK_K = 25
 FINAL_K = 10
+HYBRID_VECTOR_WEIGHT = 1.0
+HYBRID_BM25_WEIGHT = 0.5
 
 SYSTEM_PROMPT = """
 You are a knowledgeable, friendly assistant representing the company Insurellm.
@@ -108,7 +111,7 @@ Reply only with the list of ranked chunk ids, nothing else. Include all the chun
         {"role": "user", "content": user_prompt},
     ]
     with trace_span("rag.rerank", model=active_model, input_count=len(chunks)):
-        response = completion(**resolve_completion_kwargs(active_model), messages=messages, response_format=RankOrder)
+        response = completion(model=active_model, messages=messages, response_format=RankOrder)
         record_span_usage(response, model=active_model)
         reply = response.choices[0].message.content
         order = RankOrder.model_validate_json(reply).order
@@ -126,7 +129,7 @@ def format_context(chunks):
     return "\n\n".join(parts)
 
 def make_rag_messages(question, history, chunks):
-    context = context = format_context(chunks)
+    context = format_context(chunks)
     system_prompt = SYSTEM_PROMPT.format(context=context)
     return (
         [{"role": "system", "content": system_prompt}]
@@ -164,7 +167,7 @@ user: What role covers? -> Query: What role FooBar covers?
 IMPORTANT: Respond ONLY with the precise knowledgebase query, nothing else.
 """
     with trace_span("rag.rewrite_query", model=active_model):
-        response = completion(**resolve_completion_kwargs(active_model), messages=[{"role": "system", "content": message}])
+        response = completion(model=active_model, messages=[{"role": "system", "content": message}])
         record_span_usage(response, model=active_model)
         rewritten = response.choices[0].message.content
         set_span_attribute("rewritten_query", rewritten)
@@ -207,17 +210,20 @@ def fetch_context_unranked(question):
 
 
 _bm25_index = None
+_bm25_lock = threading.Lock()
 
 
 def get_bm25_index():
     """BM25 index over every stored chunk, built once on first use."""
     global _bm25_index
     if _bm25_index is None:
-        data = collection.get(include=["documents", "metadatas"])
-        _bm25_index = Bm25Index(
-            Result(page_content=text, metadata=meta)
-            for text, meta in zip(data["documents"], data["metadatas"])
-        )
+        with _bm25_lock:
+            if _bm25_index is None:
+                data = collection.get(include=["documents", "metadatas"])
+                _bm25_index = Bm25Index(
+                    Result(page_content=text, metadata=meta)
+                    for text, meta in zip(data["documents"], data["metadatas"])
+                )
     return _bm25_index
 
 
@@ -236,7 +242,8 @@ def fetch_context(original_question, history=None, model: str | None = None):
         if HYBRID:
             rankings = [fetch_context_unranked(q) for q in queries]
             rankings += [fetch_context_keyword(q) for q in queries]
-            chunks = reciprocal_rank_fusion(rankings)[: RETRIEVAL_K * 2]
+            weights = [HYBRID_VECTOR_WEIGHT] * len(queries) + [HYBRID_BM25_WEIGHT] * len(queries)
+            chunks = reciprocal_rank_fusion(rankings, weights=weights)[:RERANK_K]
         else:
             chunks = merge_chunks(fetch_context_unranked(queries[0]), fetch_context_unranked(queries[1]))
         set_span_attribute("candidate_count", len(chunks))
@@ -262,7 +269,7 @@ def fetch_context(original_question, history=None, model: str | None = None):
 
 @retry_llm
 def _generate_completion(model: str, messages: list[dict]):
-    return completion(**resolve_completion_kwargs(model), messages=messages)
+    return completion(model=model, messages=messages)
 
 
 def answer_question_with_trace(

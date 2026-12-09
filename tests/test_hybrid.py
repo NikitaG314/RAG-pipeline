@@ -82,3 +82,46 @@ def test_fetch_context_keyword_uses_stored_chunks(monkeypatch):
     monkeypatch.setattr(ans, "_bm25_index", None)
     found = ans.fetch_context_keyword("who founded Insurellm Lancaster")
     assert found[0].metadata["source"] == "a"
+
+
+def test_weighted_rrf_prioritizes_higher_weight_list():
+    a, b = result("vector only"), result("keyword only")
+    fused = reciprocal_rank_fusion([[a], [b]], weights=[1.0, 0.5])
+    assert [x.page_content for x in fused] == ["vector only", "keyword only"]
+
+    fused_flipped = reciprocal_rank_fusion([[a], [b]], weights=[0.2, 1.0])
+    assert [x.page_content for x in fused_flipped] == ["keyword only", "vector only"]
+
+
+def test_bm25_ignores_stopwords_when_matching():
+    chunks = [
+        result("What is the policy for who is in the office"),
+        result("Avery Lancaster founded Insurellm"),
+        result("Quarterly financial summary"),
+    ]
+    found = Bm25Index(chunks).search("Who is the office", k=2)
+    assert len(found) == 1
+    assert "office" in found[0].page_content
+
+    found_lancaster = Bm25Index(chunks).search("Who is the founder Lancaster", k=1)
+    assert len(found_lancaster) == 1
+    assert "Lancaster" in found_lancaster[0].page_content
+
+
+def test_hybrid_caps_candidates_to_rerank_k(monkeypatch):
+    many_v = [result(f"v{i}") for i in range(20)]
+    many_k = [result(f"k{i}") for i in range(20)]
+    seen = {}
+
+    monkeypatch.setattr(ans, "HYBRID", True)
+    monkeypatch.setattr(ans, "rewrite_query", lambda q, history=None: q)
+    monkeypatch.setattr(ans, "fetch_context_unranked", lambda q: many_v)
+    monkeypatch.setattr(ans, "fetch_context_keyword", lambda q: many_k)
+
+    def spy_rerank(q, chunks):
+        seen["count"] = len(chunks)
+        return chunks
+
+    monkeypatch.setattr(ans, "rerank", spy_rerank)
+    ans.fetch_context("q")
+    assert seen["count"] == ans.RERANK_K

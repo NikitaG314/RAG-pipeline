@@ -105,17 +105,6 @@ _ACTIVE_SPAN_ID: contextvars.ContextVar[str | None] = contextvars.ContextVar(
 )
 
 
-def resolve_completion_kwargs(model: str) -> dict[str, Any]:
-    """Resolve LiteLLM completion kwargs for standard and Klio OpenAI-compatible models."""
-    if model.startswith("klio/"):
-        return {
-            "model": f"openai/{model.removeprefix('klio/')}",
-            "api_base": os.getenv("KLIO_API_BASE", "https://api.klio.tech/v1"),
-            "api_key": os.getenv("KLIO_API_KEY") or os.getenv("KLIO_TOKEN"),
-        }
-    return {"model": model}
-
-
 def estimate_cost(model: str | None, prompt_tokens: int, completion_tokens: int) -> float:
     """Estimate USD cost from model name and token counts."""
     if not model or (prompt_tokens == 0 and completion_tokens == 0):

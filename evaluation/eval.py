@@ -5,10 +5,9 @@ from litellm import completion
 from dotenv import load_dotenv
 
 from evaluation.test import TestQuestion
-from rag.answer import answer_question, answer_question_with_trace, fetch_context
+from rag.answer import answer_question, answer_question_with_trace, fetch_context, retry_llm
 from rag.observability import (
     record_span_usage,
-    resolve_completion_kwargs,
     set_span_attribute,
     trace_span,
 )
@@ -181,6 +180,16 @@ def _format_judge_context(retrieved_docs: list, max_chars_per_doc: int = 800) ->
     return "\n\n".join(parts)
 
 
+@retry_llm
+def _judge_completion(judge_model: str, judge_messages: list[dict]):
+    return completion(
+        model=judge_model,
+        messages=judge_messages,
+        response_format=AnswerEval,
+        max_tokens=600,
+    )
+
+
 def evaluate_answer(
     test: TestQuestion, model: str | None = None, judge_model: str | None = None
 ) -> tuple[AnswerEval, str, list]:
@@ -233,11 +242,7 @@ Provide detailed feedback and scores from 1 (very poor) to 5 (ideal) for each di
         },
     ]
     with trace_span("eval.judge", model=active_judge):
-        judge_response = completion(
-            **resolve_completion_kwargs(active_judge),
-            messages=judge_messages,
-            response_format=AnswerEval,
-        )
+        judge_response = _judge_completion(active_judge, judge_messages)
         record_span_usage(judge_response, model=active_judge)
 
     answer_eval = AnswerEval.model_validate_json(judge_response.choices[0].message.content)

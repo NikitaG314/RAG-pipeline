@@ -38,7 +38,6 @@ MODEL_PRESETS = [
             "openrouter/google/gemini-2.5-flash",
         ],
     ),
-    ("klio", "KLIO_API_KEY", ["klio/zai-org/GLM-5.3-Flash", "klio/deepseek/deepseek-v4.1-flash-1017"]),
 ]
 
 
@@ -78,18 +77,11 @@ def health():
 @app.get("/api/models")
 def models():
     available = [DEFAULT_MODEL]
-    for provider, env_var, presets in MODEL_PRESETS:
-        has_key = bool(os.getenv(env_var, "").strip()) or (
-            provider == "klio" and bool(os.getenv("KLIO_TOKEN", "").strip())
-        )
-        if has_key:
+    for _provider, env_var, presets in MODEL_PRESETS:
+        if os.getenv(env_var, "").strip():
             for m in presets:
                 if m not in available:
                     available.append(m)
-            if provider == "klio" and os.getenv("KLIO_API_BASE", "").strip():
-                custom = os.getenv("KLIO_MODEL", "klio/qwen3-14b").strip()
-                if custom and custom not in available:
-                    available.append(custom)
     return {"default": DEFAULT_MODEL, "models": available}
 
 

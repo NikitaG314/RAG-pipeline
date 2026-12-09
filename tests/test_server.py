@@ -97,14 +97,12 @@ def test_unknown_report_names_are_rejected(client):
 def test_models_endpoint_lists_configured_providers(client, monkeypatch):
     monkeypatch.setenv("GROQ_API_KEY", "gsk-test")
     monkeypatch.setenv("OPENROUTER_API_KEY", "or-test")
-    monkeypatch.setenv("KLIO_API_KEY", "klio-test")
     res = client.get("/api/models")
     assert res.status_code == 200
     body = res.json()
     assert body["default"] == server.DEFAULT_MODEL
     assert any(m.startswith("groq/") for m in body["models"])
     assert any(m.startswith("openrouter/") for m in body["models"])
-    assert any(m.startswith("klio/") for m in body["models"])
 
 
 def test_chat_forwards_optional_model_override(client, monkeypatch):
