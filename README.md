@@ -6,6 +6,34 @@ Retrieval-Augmented Generation (RAG) pipeline for question answering over a comp
 
 The pipeline combines LLM-based chunking, query rewriting, dual-query vector retrieval, optional hybrid search (BM25 + Reciprocal Rank Fusion), validated LLM reranking and grounded answering. A web app (FastAPI + plain HTML/CSS/JS) shows each answer with its sources and a per-stage trace, runs evaluations on a 150-question test set, compares runs and displays live metrics.
 
+> **Quick jump:** [Benchmark results (150 questions)](#benchmark-results-150-questions) · [Metrics](#metrics) · [Retrieval Evaluation](#retrieval-evaluation) · [Architecture](#architecture) · [Evaluate (CLI)](#4-evaluate)
+
+<details>
+<summary><b>Table of contents</b></summary>
+
+- [RAG Chat](#rag-chat)
+- [Retrieval Evaluation](#retrieval-evaluation)
+- [Metrics](#metrics)
+- [Features](#features)
+- [Architecture](#architecture)
+- [Project structure](#project-structure)
+- [Requirements](#requirements)
+- [Configuration](#configuration)
+- [Usage](#usage)
+  - [1. Add documents](#1-add-documents)
+  - [2. Build the vector store](#2-build-the-vector-store)
+  - [3. Run the web app](#3-run-the-web-app)
+  - [4. Evaluate](#4-evaluate)
+- [Hybrid search](#hybrid-search)
+- [Benchmark results (150 questions)](#benchmark-results-150-questions)
+  - [Independent-judge verification (`openrouter/openai/gpt-4o-mini`)](#independent-judge-verification-openrouteropenaigpt-4o-mini)
+- [Security](#security)
+- [Reliability](#reliability)
+- [Tests and CI](#tests-and-ci)
+- [Known limitations](#known-limitations)
+
+</details>
+
 ## RAG Chat
 
 ![RAG Chat](docs/rag_chat.png)
