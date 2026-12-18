@@ -1,8 +1,12 @@
-# RAG Assistant
+# Production Hybrid RAG Pipeline
 
 ![CI](https://github.com/NikitaG314/RAG-pipeline/actions/workflows/ci.yml/badge.svg)
 
-Retrieval-Augmented Generation (RAG) pipeline for question answering over a company knowledge base. The data is a sample dataset about a fictional company, Insurellm, and is not real company data.
+> **TL;DR — 150-Question External-Judge Evaluation (`gpt-4o-mini` judge, `0` errors, `0.0%` rerank fallback):**
+> - **Tuned Hybrid (`v2`: weighted RRF `1.0` vector / `0.5` BM25 + stopword filter + `RERANK_K=25`)** reached **`100.0%` Hit Rate@10**, **`0.8049` MRR**, **`0.8177` nDCG@10**, and **`4.62 / 5` Faithfulness** while keeping **`p95` latency at `17.0s`** (cutting naive `v1` `p95` latency from `36.3s` in half).
+> - **Production Stack:** Python 3.12 · FastAPI · ChromaDB + BM25 RRF · Validated Structured-Output Reranker · Per-Stage Token/USD & Latency Spans · Prometheus `/metrics` & JSONL Traces · Docker · **76 offline tests** in CI.
+
+Production Retrieval-Augmented Generation (RAG) service for question answering over an enterprise knowledge base (evaluated on the Insurellm benchmark dataset).
 
 The pipeline combines LLM-based chunking, query rewriting, dual-query vector retrieval, optional hybrid search (BM25 + Reciprocal Rank Fusion), validated LLM reranking and grounded answering. A web app (FastAPI + plain HTML/CSS/JS) shows each answer with its sources and a per-stage trace, runs evaluations on a 150-question test set, compares runs and displays live metrics.
 
